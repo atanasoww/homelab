@@ -2,10 +2,43 @@ global:
   scrape_interval: 30s
 
 scrape_configs:
+  - job_name: synology
+    scrape_interval: 60s
+    metrics_path: /snmp
+    params:
+      module: [synology, if_mib]
+      auth: [public_v2]
+    static_configs:
+      - targets: ['192.168.100.2']
+        labels:
+          node: synology
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: snmp-exporter:9116
   - job_name: node
     static_configs:
       - targets: ['192.168.100.241:9100','192.168.100.242:9100','192.168.100.243:9100','192.168.100.244:9100']
-
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: '192\.168\.100\.241:9100'
+        target_label: node
+        replacement: pve
+      - source_labels: [__address__]
+        regex: '192\.168\.100\.242:9100'
+        target_label: node
+        replacement: pve2
+      - source_labels: [__address__]
+        regex: '192\.168\.100\.243:9100'
+        target_label: node
+        replacement: qdev
+      - source_labels: [__address__]
+        regex: '192\.168\.100\.244:9100'
+        target_label: node
+        replacement: docker01
   - job_name: pve
     metrics_path: /pve
     params: {module: [default], cluster: ['1'], node: ['1']}

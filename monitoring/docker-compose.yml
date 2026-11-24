@@ -1,4 +1,8 @@
 services:
+  snmp-exporter:
+    image: prom/snmp-exporter:latest
+    container_name: snmp-exporter
+    restart: unless-stopped
   prometheus:
     image: prom/prometheus
     restart: unless-stopped
