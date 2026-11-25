@@ -1,34 +1,44 @@
+# Patching: Linux (apt + k3s drain), Windows приложения (winget), Windows Update.
+# Накрая едно подробно Telegram съобщение за всички машини.
+# Нужни env променливи (Semaphore Variable Group → Secrets): TG_BOT_TOKEN, TG_CHAT_ID
+
 - name: Patch Linux
   hosts: linux
   become: true
   serial: 1            # по една машина: клъстерът остава жив
   tasks:
-    - name: apt upgrade
-      ansible.builtin.apt:
-        update_cache: true
-        upgrade: dist
-        autoremove: true
+    - block:
+        - name: apt upgrade
+          ansible.builtin.apt:
+            update_cache: true
+            upgrade: dist
+            autoremove: true
+          register: apt_res
 
-    - name: Трябва ли рестарт?
-      ansible.builtin.stat:
-        path: /var/run/reboot-required
-      register: rr
+        - name: Трябва ли рестарт?
+          ansible.builtin.stat:
+            path: /var/run/reboot-required
+          register: rr
 
-    - name: Изведи pod-овете от нода (drain)
-      ansible.builtin.command: >
-        k3s kubectl drain {{ inventory_hostname }}
-        --ignore-daemonsets --delete-emptydir-data --timeout=180s
-      delegate_to: k3s-cp01
-      when: rr.stat.exists
+        - name: Изведи pod-овете от нода (drain)
+          ansible.builtin.command: >
+            k3s kubectl drain {{ inventory_hostname }}
+            --ignore-daemonsets --delete-emptydir-data --timeout=180s
+          delegate_to: k3s-cp01
+          when: rr.stat.exists
 
-    - name: Рестарт
-      ansible.builtin.reboot:
-      when: rr.stat.exists
+        - name: Рестарт
+          ansible.builtin.reboot:
+          when: rr.stat.exists
 
-    - name: Върни нода в клъстера (uncordon)
-      ansible.builtin.command: k3s kubectl uncordon {{ inventory_hostname }}
-      delegate_to: k3s-cp01
-      when: rr.stat.exists
+        - name: Върни нода в клъстера (uncordon)
+          ansible.builtin.command: k3s kubectl uncordon {{ inventory_hostname }}
+          delegate_to: k3s-cp01
+          when: rr.stat.exists
+      rescue:
+        - name: Запиши грешката
+          ansible.builtin.set_fact:
+            patch_error: "{{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('неизвестна грешка') }}"
 
 - name: Patch Windows приложения (winget)
   hosts: windows
@@ -45,67 +55,132 @@
       - name: Adobe Reader
         ids: [Adobe.Acrobat.Reader.64-bit, Adobe.Acrobat.Reader.32-bit]
   tasks:
-    - name: Намери winget
-      ansible.windows.win_powershell:
-        script: |
-          $w = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
-               Sort-Object { [version](($_.Directory.Name -split '_')[1]) } -Descending | Select-Object -First 1
-          if (-not $w) { throw "winget не е намерен" }
-          $Ansible.Changed = $false
-          $Ansible.Result = $w.FullName
-      register: winget
+    - block:
+        - name: Намери winget
+          ansible.windows.win_powershell:
+            script: |
+              $w = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
+                   Sort-Object { [version](($_.Directory.Name -split '_')[1]) } -Descending | Select-Object -First 1
+              if (-not $w) { throw "winget не е намерен" }
+              $Ansible.Changed = $false
+              $Ansible.Result = $w.FullName
+          register: winget
 
-    - name: VC++ runtime (нужен на winget като SYSTEM)
-      ansible.windows.win_package:
-        path: https://aka.ms/vs/17/release/vc_redist.x64.exe
-        arguments: /install /quiet /norestart
-        creates_path: C:\Windows\System32\vcruntime140_1.dll
+        - name: VC++ runtime (нужен на winget като SYSTEM)
+          ansible.windows.win_package:
+            path: https://aka.ms/vs/17/release/vc_redist.x64.exe
+            arguments: /install /quiet /norestart
+            creates_path: C:\Windows\System32\vcruntime140_1.dll
 
-    - name: Обнови приложенията
-      ansible.windows.win_powershell:
-        parameters:
-          Winget: "{{ winget.result }}"
-          Ids: "{{ item.ids }}"
-        script: |
-          param([string]$Winget, [string[]]$Ids)
-          $Ansible.Changed = $false
-          $out = @()
-          foreach ($id in $Ids) {
-            $log = & $Winget upgrade --id $id --exact --silent --source winget `
-                     --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1
-            switch ($LASTEXITCODE) {
-              0           { $Ansible.Changed = $true; $out += 'обновен' }
-              -1978335212 { }                       # не е инсталиран
-              -1978335189 { $out += 'актуален' }    # няма нова версия
-              default     { throw "${id}: winget код $LASTEXITCODE`n$($log -join "`n")" }
-            }
-          }
-          if (-not $out) { $out = @('не е инсталиран') }
-          $Ansible.Result = ($out | Select-Object -Unique) -join ', '
-      loop: "{{ win_apps }}"
-      loop_control:
-        label: "{{ item.name }}"
-      register: apps
-
-    - name: Резултат приложения
-      ansible.builtin.debug:
-        msg: "{{ inventory_hostname }} приложения: {{ apps.results | map(attribute='item.name') | zip(apps.results | map(attribute='result')) | map('join', ' - ') | join(' | ') }}"
+        - name: Обнови приложенията
+          ansible.windows.win_powershell:
+            parameters:
+              Winget: "{{ winget.result }}"
+              Ids: "{{ item.ids }}"
+            script: |
+              param([string]$Winget, [string[]]$Ids)
+              $Ansible.Changed = $false
+              $out = @()
+              foreach ($id in $Ids) {
+                $log = & $Winget upgrade --id $id --exact --silent --source winget `
+                         --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1
+                switch ($LASTEXITCODE) {
+                  0           { $Ansible.Changed = $true; $out += 'обновен' }
+                  -1978335212 { }                       # не е инсталиран
+                  -1978335189 { $out += 'актуален' }    # няма нова версия
+                  default     { throw "${id}: winget код $LASTEXITCODE`n$($log -join "`n")" }
+                }
+              }
+              if (-not $out) { $out = @('няма') }
+              $Ansible.Result = ($out | Select-Object -Unique) -join ', '
+          loop: "{{ win_apps }}"
+          loop_control:
+            label: "{{ item.name }}"
+          register: apps
+      rescue:
+        - name: Запиши грешката
+          ansible.builtin.set_fact:
+            apps_error: "{{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('неизвестна грешка') }}"
 
 - name: Patch Windows
   hosts: windows
   serial: 1            # първо dc01, после srv01
   tasks:
-    - name: Windows Update
-      ansible.windows.win_updates:
-        category_names:
-          - CriticalUpdates
-          - SecurityUpdates
-          - UpdateRollups
-          - DefinitionUpdates
-        reboot: true
-        reboot_timeout: 3600
-      register: wu
+    - block:
+        - name: Windows Update
+          ansible.windows.win_updates:
+            category_names:
+              - CriticalUpdates
+              - SecurityUpdates
+              - UpdateRollups
+              - DefinitionUpdates
+            reboot: true
+            reboot_timeout: 3600
+          register: wu
+      rescue:
+        - name: Запиши грешката
+          ansible.builtin.set_fact:
+            wu_error: "{{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('неизвестна грешка') }}"
 
-    - name: Резултат
+- name: Отчет в Telegram
+  hosts: localhost
+  gather_facts: false
+  vars:
+    tg_send: true
+  tasks:
+    - name: Сглоби отчета
+      ansible.builtin.set_fact:
+        report: |-
+          {% set ns = namespace(err=0) %}
+          {% macro e(s) %}{{ s | string | replace('&','&amp;') | replace('<','&lt;') | replace('>','&gt;') | truncate(300) }}{% endmacro %}
+          <b>{{ '🧪 DRY RUN — ' if ansible_check_mode else '' }}Patching {{ now(fmt='%d.%m.%Y %H:%M') }}</b>
+
+          <b>Linux</b>
+          {% for h in groups['linux'] | default([]) %}
+          {% set v = hostvars[h] %}
+          {% if v.patch_error is defined %}{% set ns.err = ns.err + 1 %}
+          ❌ <b>{{ h }}</b>: {{ e(v.patch_error) }}
+          {% elif v.apt_res is not defined %}{% set ns.err = ns.err + 1 %}
+          ⚠️ <b>{{ h }}</b>: няма връзка или не е пуснат
+          {% else %}
+          {% set n = (v.apt_res.stdout | default('') | regex_search('(\\d+) upgraded', '\\1') or ['0']) | first %}
+          ✅ <b>{{ h }}</b>: {{ n }} пакета{{ ', рестартиран' if v.rr.stat.exists | default(false) else '' }}
+          {% endif %}
+          {% endfor %}
+
+          <b>Windows</b>
+          {% for h in groups['windows'] | default([]) %}
+          {% set v = hostvars[h] %}
+          {% if v.wu_error is defined or v.apps_error is defined %}{% set ns.err = ns.err + 1 %}
+          ❌ <b>{{ h }}</b>
+          {% if v.wu_error is defined %}   WU: {{ e(v.wu_error) }}
+          {% endif %}{% if v.apps_error is defined %}   Приложения: {{ e(v.apps_error) }}
+          {% endif %}
+          {% elif v.wu is not defined %}{% set ns.err = ns.err + 1 %}
+          ⚠️ <b>{{ h }}</b>: няма връзка или не е пуснат
+          {% else %}
+          {% set kbs = v.wu.updates | default({}) | dict2items | map(attribute='value.kb') | flatten | map('regex_replace', '^', 'KB') | list %}
+          ✅ <b>{{ h }}</b>: {{ v.wu.installed_update_count | default(0) }} ъпдейта{{ ' (' ~ (kbs | join(', ')) ~ ')' if kbs else '' }}{{ ', рестартиран' if v.wu.rebooted | default(false) else '' }}
+          {% if v.apps is defined and v.apps.results is defined %}   {{ v.apps.results | map(attribute='item.name') | zip(v.apps.results | map(attribute='result')) | map('join', ': ') | join(' · ') }}
+          {% endif %}
+          {% endif %}
+          {% endfor %}
+
+          {{ '🟢 Всичко мина' if ns.err == 0 else '🔴 Проблеми: ' ~ ns.err ~ ' машини' }}
+
+    - name: Покажи отчета в лога
       ansible.builtin.debug:
-        msg: "{{ inventory_hostname }}: {{ wu.installed_update_count }} ъпдейта, рестарт: {{ wu.reboot_required }}"
+        msg: "{{ report.split('\n') }}"
+
+    - name: Изпрати в Telegram
+      ansible.builtin.uri:
+        url: "https://api.telegram.org/bot{{ lookup('ansible.builtin.env', 'TG_BOT_TOKEN') }}/sendMessage"
+        method: POST
+        body_format: json
+        body:
+          chat_id: "{{ lookup('ansible.builtin.env', 'TG_CHAT_ID') }}"
+          text: "{{ report | truncate(4000) }}"
+          parse_mode: HTML
+      check_mode: false     # праща и при Dry Run
+      no_log: true          # token-ът да не излиза в лога
+      when: tg_send | bool
