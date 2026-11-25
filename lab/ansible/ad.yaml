@@ -1,0 +1,96 @@
+- name: AD обекти и GPO
+  hosts: dcs
+  gather_facts: false
+  vars:
+    base_dn: "DC=lab,DC=homre,DC=arpa"
+    users_ou: "OU=Users,OU=Lab,{{ base_dn }}"
+  tasks:
+    - name: OU Lab
+      microsoft.ad.ou:
+        name: Lab
+        path: "{{ base_dn }}"
+
+    - name: OU Lab/Users
+      microsoft.ad.ou:
+        name: Users
+        path: "OU=Lab,{{ base_dn }}"
+
+    - name: Група за wallpaper-а
+      microsoft.ad.group:
+        name: GG-Wallpaper
+        scope: global
+        path: "{{ users_ou }}"
+
+    - name: Тестови потребители
+      microsoft.ad.user:
+        name: "{{ item.name }}"
+        firstname: "{{ item.name | capitalize }}"
+        password: "{{ ansible_password }}"
+        update_password: on_create
+        password_never_expires: true
+        path: "{{ users_ou }}"
+        groups: "{{ {'add': ['GG-Wallpaper']} if item.wallpaper else omit }}"
+      loop:
+        - { name: nasko,  wallpaper: true }
+        - { name: presi, wallpaper: false }
+
+    - name: GPO - без автоматични Windows ъпдейти
+      ansible.windows.win_powershell:
+        script: |
+          $name = 'LAB - Windows Update manual'
+          $key  = 'HKLM\Software\Policies\Microsoft\Windows\WindowsUpdate\AU'
+          $changed = $false
+
+          if (-not (Get-GPO -Name $name -ErrorAction SilentlyContinue)) {
+            New-GPO -Name $name | Out-Null; $changed = $true
+          }
+          $cur = Get-GPRegistryValue -Name $name -Key $key -ValueName NoAutoUpdate -ErrorAction SilentlyContinue
+          if (-not $cur -or $cur.Value -ne 1) {
+            Set-GPRegistryValue -Name $name -Key $key -ValueName NoAutoUpdate -Type DWord -Value 1 | Out-Null
+            $changed = $true
+          }
+          $domain = (Get-ADDomain).DistinguishedName
+          if (-not ((Get-GPInheritance -Target $domain).GpoLinks | Where-Object DisplayName -eq $name)) {
+            New-GPLink -Name $name -Target $domain | Out-Null; $changed = $true
+          }
+          $Ansible.Changed = $changed
+    - name: Картинка в NETLOGON
+      ansible.windows.win_get_url:
+        url: https://picsum.photos/id/1018/1920/1080.jpg
+        dest: C:\Windows\SYSVOL\sysvol\lab.homre.arpa\scripts\wallpaper.jpg
+        force: false
+
+    - name: GPO - wallpaper само за GG-Wallpaper
+      ansible.windows.win_powershell:
+        script: |
+          $name = 'LAB - Wallpaper'
+          $key  = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System'
+          $ou   = '{{ users_ou }}'
+          $changed = $false
+
+          if (-not (Get-GPO -Name $name -ErrorAction SilentlyContinue)) {
+            New-GPO -Name $name | Out-Null; $changed = $true
+          }
+          $want = @{ Wallpaper = '\\lab.homre.arpa\NETLOGON\wallpaper.jpg'; WallpaperStyle = '4' }
+          foreach ($v in $want.Keys) {
+            $cur = Get-GPRegistryValue -Name $name -Key $key -ValueName $v -ErrorAction SilentlyContinue
+            if (-not $cur -or $cur.Value -ne $want[$v]) {
+              Set-GPRegistryValue -Name $name -Key $key -ValueName $v -Type String -Value $want[$v] | Out-Null
+              $changed = $true
+            }
+          }
+          if (-not ((Get-GPInheritance -Target $ou).GpoLinks | Where-Object DisplayName -eq $name)) {
+            New-GPLink -Name $name -Target $ou | Out-Null; $changed = $true
+          }
+          # Security filtering: прилага се само за групата
+          $grp = Get-GPPermission -Name $name -TargetName 'GG-Wallpaper' -TargetType Group -ErrorAction SilentlyContinue
+          if (-not $grp -or $grp.Permission -ne 'GpoApply') {
+            Set-GPPermission -Name $name -TargetName 'GG-Wallpaper' -TargetType Group -PermissionLevel GpoApply | Out-Null
+            $changed = $true
+          }
+          $au = Get-GPPermission -Name $name -TargetName 'Authenticated Users' -TargetType Group
+          if ($au.Permission -ne 'GpoRead') {
+            Set-GPPermission -Name $name -TargetName 'Authenticated Users' -TargetType Group -PermissionLevel GpoRead -Replace | Out-Null
+            $changed = $true
+          }
+          $Ansible.Changed = $changed

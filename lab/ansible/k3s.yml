@@ -1,0 +1,38 @@
+- name: k3s control plane
+  hosts: k3s_server
+  become: true
+  tasks:
+    - name: curl
+      ansible.builtin.apt:
+        name: curl
+        update_cache: true
+
+    - name: Инсталирай k3s server
+      ansible.builtin.shell: curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --write-kubeconfig-mode 644" sh -
+      args:
+        creates: /usr/local/bin/k3s
+
+    - name: Прочети join token-а
+      ansible.builtin.slurp:
+        src: /var/lib/rancher/k3s/server/node-token
+      register: k3s_token
+
+- name: k3s workers
+  hosts: k3s_agents
+  become: true
+  vars:
+    server: "{{ hostvars['k3s-cp01'] }}"
+  tasks:
+    - name: curl
+      ansible.builtin.apt:
+        name: curl
+        update_cache: true
+
+    - name: Присъедини към клъстера
+      ansible.builtin.shell: >
+        curl -sfL https://get.k3s.io |
+        K3S_URL=https://{{ server.ansible_host }}:6443
+        K3S_TOKEN={{ server.k3s_token.content | b64decode | trim }}
+        sh -
+      args:
+        creates: /usr/local/bin/k3s

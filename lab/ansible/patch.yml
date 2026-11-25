@@ -1,0 +1,111 @@
+- name: Patch Linux
+  hosts: linux
+  become: true
+  serial: 1            # по една машина: клъстерът остава жив
+  tasks:
+    - name: apt upgrade
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: dist
+        autoremove: true
+
+    - name: Трябва ли рестарт?
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: rr
+
+    - name: Изведи pod-овете от нода (drain)
+      ansible.builtin.command: >
+        k3s kubectl drain {{ inventory_hostname }}
+        --ignore-daemonsets --delete-emptydir-data --timeout=180s
+      delegate_to: k3s-cp01
+      when: rr.stat.exists
+
+    - name: Рестарт
+      ansible.builtin.reboot:
+      when: rr.stat.exists
+
+    - name: Върни нода в клъстера (uncordon)
+      ansible.builtin.command: k3s kubectl uncordon {{ inventory_hostname }}
+      delegate_to: k3s-cp01
+      when: rr.stat.exists
+
+- name: Patch Windows приложения (winget)
+  hosts: windows
+  gather_facts: false
+  become: true
+  become_method: runas
+  become_user: SYSTEM
+  vars:
+    win_apps:
+      - name: Edge
+        ids: [Microsoft.Edge]
+      - name: Chrome
+        ids: [Google.Chrome]
+      - name: Adobe Reader
+        ids: [Adobe.Acrobat.Reader.64-bit, Adobe.Acrobat.Reader.32-bit]
+  tasks:
+    - name: Намери winget
+      ansible.windows.win_powershell:
+        script: |
+          $w = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
+               Sort-Object { [version](($_.Directory.Name -split '_')[1]) } -Descending | Select-Object -First 1
+          if (-not $w) { throw "winget не е намерен" }
+          $Ansible.Changed = $false
+          $Ansible.Result = $w.FullName
+      register: winget
+
+    - name: VC++ runtime (нужен на winget като SYSTEM)
+      ansible.windows.win_package:
+        path: https://aka.ms/vs/17/release/vc_redist.x64.exe
+        arguments: /install /quiet /norestart
+        creates_path: C:\Windows\System32\vcruntime140_1.dll
+
+    - name: Обнови приложенията
+      ansible.windows.win_powershell:
+        parameters:
+          Winget: "{{ winget.result }}"
+          Ids: "{{ item.ids }}"
+        script: |
+          param([string]$Winget, [string[]]$Ids)
+          $Ansible.Changed = $false
+          $out = @()
+          foreach ($id in $Ids) {
+            $log = & $Winget upgrade --id $id --exact --silent --source winget `
+                     --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1
+            switch ($LASTEXITCODE) {
+              0           { $Ansible.Changed = $true; $out += 'обновен' }
+              -1978335212 { }                       # не е инсталиран
+              -1978335189 { $out += 'актуален' }    # няма нова версия
+              default     { throw "${id}: winget код $LASTEXITCODE`n$($log -join "`n")" }
+            }
+          }
+          if (-not $out) { $out = @('не е инсталиран') }
+          $Ansible.Result = ($out | Select-Object -Unique) -join ', '
+      loop: "{{ win_apps }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: apps
+
+    - name: Резултат приложения
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} приложения: {{ apps.results | map(attribute='item.name') | zip(apps.results | map(attribute='result')) | map('join', ' - ') | join(' | ') }}"
+
+- name: Patch Windows
+  hosts: windows
+  serial: 1            # първо dc01, после srv01
+  tasks:
+    - name: Windows Update
+      ansible.windows.win_updates:
+        category_names:
+          - CriticalUpdates
+          - SecurityUpdates
+          - UpdateRollups
+          - DefinitionUpdates
+        reboot: true
+        reboot_timeout: 3600
+      register: wu
+
+    - name: Резултат
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ wu.installed_update_count }} ъпдейта, рестарт: {{ wu.reboot_required }}"

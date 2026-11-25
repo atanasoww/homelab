@@ -1,5 +1,17 @@
 all:
   children:
+    linux:
+      children:
+        k3s_server:
+          hosts:
+            k3s-cp01:
+              ansible_host: 192.168.100.235
+        k3s_agents:
+          hosts:
+            k3s-w01:
+              ansible_host: 192.168.100.236
+            k3s-w02:
+              ansible_host: 192.168.100.237
     windows:
       children:
         dcs:
