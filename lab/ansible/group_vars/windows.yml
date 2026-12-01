@@ -1,8 +1,9 @@
 ansible_connection: winrm
 ansible_port: 5985
 ansible_winrm_transport: ntlm
-ansible_user: Administrator
-ansible_password: "{{ lookup('ansible.builtin.env', 'LAB_ADMIN_PASSWORD') }}"
+op_user: "{{ 'LAB\\adm-' ~ semaphore_vars.task_details.username if semaphore_vars is defined else 'Administrator' }}"
+ansible_user: "{{ op_user }}"
+ansible_password: "{{ op_password | default(lookup('ansible.builtin.env', 'LAB_ADMIN_PASSWORD')) }}"
 domain_name: lab.homre.arpa
 domain_netbios: LAB
 dc_ip: 192.168.100.230

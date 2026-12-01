@@ -5,6 +5,44 @@
     base_dn: "DC=lab,DC=homre,DC=arpa"
     users_ou: "OU=Users,OU=Lab,{{ base_dn }}"
   tasks:
+    - name: AD CS роля (за LDAPS)
+      ansible.windows.win_feature:
+        name: ADCS-Cert-Authority
+        include_management_tools: true
+
+    - name: Enterprise Root CA
+      ansible.windows.win_powershell:
+        script: |
+          if ((Get-Service CertSvc -ErrorAction SilentlyContinue).Status -eq 'Running') { $Ansible.Changed = $false; return }
+          Install-AdcsCertificationAuthority -CAType EnterpriseRootCA -CACommonName 'LAB Root CA 2' `
+            -KeyLength 4096 -HashAlgorithmName SHA256 -ValidityPeriod Years -ValidityPeriodUnits 10 -Force | Out-Null
+
+    - name: Изчакай DC сертификата (autoenrollment)
+      ansible.windows.win_powershell:
+        script: |
+          certutil -pulse | Out-Null
+          $c = Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.EnhancedKeyUsageList.FriendlyName -contains 'Server Authentication' }
+          if (-not $c) { throw 'Още няма сертификат' }
+          $Ansible.Changed = $false
+      register: dccert
+      retries: 10
+      delay: 30
+      until: dccert is succeeded
+
+    - name: Експортирай root CA сертификата
+      ansible.windows.win_powershell:
+        script: |
+          $ca = Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\My |
+                Where-Object Subject -like 'CN=LAB Root CA 2*' |
+                Sort-Object NotBefore -Descending | Select-Object -First 1
+          if (-not $ca) { throw 'Няма сертификат LAB Root CA' }
+          Export-Certificate -Cert $ca -FilePath C:\Windows\Temp\lab-root-ca.cer -Type CERT | Out-Null
+
+    - name: Свали го на docker01
+      ansible.builtin.fetch:
+        src: C:\Windows\Temp\lab-root-ca.cer
+        dest: /opt/homelab/semaphore/lab-root-ca.cer
+        flat: true
     - name: OU Lab
       microsoft.ad.ou:
         name: Lab
@@ -94,3 +132,39 @@
             $changed = $true
           }
           $Ansible.Changed = $changed
+    - name: Групи за Ansible и администрация
+      microsoft.ad.group:
+        name: "{{ item }}"
+        scope: global
+        path: "{{ users_ou }}"
+      loop: [GG-Ansible-Runners, GG-Lab-SrvAdmins]
+
+    - name: LDAP bind акаунт за Semaphore (обикновен потребител)
+      microsoft.ad.user:
+        name: svc-ans-ldap
+        password: "{{ lookup('env', 'LAB_LDAP_PASSWORD') }}"
+        update_password: on_create
+        password_never_expires: true
+        path: "{{ users_ou }}"
+
+    - name: adm акаунт (отделен от ежедневния nasko)
+      microsoft.ad.user:
+        name: adm-nasko
+        password: "{{ lookup('env', 'LAB_ADM_PASSWORD') }}"
+        update_password: on_create
+        path: "{{ users_ou }}"
+        groups: { add: [GG-Lab-SrvAdmins] }
+
+    - name: nasko може да пуска задачи в Semaphore
+      microsoft.ad.group:
+        name: GG-Ansible-Runners
+        scope: global
+        path: "{{ users_ou }}"
+        members: { add: [nasko] }
+- name: adm акаунтите са админи на сървърите
+  hosts: members
+  gather_facts: false
+  tasks:
+    - ansible.windows.win_group_membership:
+        name: Administrators
+        members: ['LAB\GG-Lab-SrvAdmins']
