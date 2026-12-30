@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Обяви за работа</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f5,#141817);--card:light-dark(#fff,#1d2322);--ink:light-dark(#17201e,#e6ecea);
+--dim:light-dark(#5b6764,#9aa7a3);--line:light-dark(#dbe1df,#303937);--accent:light-dark(#0b6b57,#5fcdb3);--warn:light-dark(#8a5300,#e9b565)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:24px 16px 64px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+h1{font-size:1.5rem;margin:0}h2{font-size:1.1rem;margin:32px 0 8px}
+nav{display:flex;flex-wrap:wrap;gap:16px;margin:16px 0;border-bottom:1px solid var(--line)}
+nav a{padding:8px 0;color:var(--dim);text-decoration:none}nav a[aria-current]{color:var(--ink);box-shadow:inset 0 -2px var(--accent)}
+.note{color:var(--dim);font-size:.9rem;margin:8px 0}
+article{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin:12px 0;display:grid;grid-template-columns:56px 1fr;gap:12px}
+.score{font-size:1.6rem;font-weight:650;font-variant-numeric:tabular-nums;color:var(--accent);line-height:1.2}
+article a{color:var(--ink);font-weight:600;font-size:1.05rem;overflow-wrap:anywhere}
+.meta,.skills{color:var(--dim);font-size:.9rem;margin:4px 0}.warn{color:var(--warn);font-size:.9rem;margin:4px 0}
+.jump{display:flex;flex-wrap:wrap;gap:8px}.jump a{border:1px solid var(--line);border-radius:6px;padding:4px 10px;color:var(--ink);text-decoration:none;font-size:.9rem}
+section{scroll-margin-top:8px}form{display:inline}button{font:inherit;font-size:.9rem;min-height:36px;padding:4px 12px;margin:8px 8px 0 0;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--accent)}button.main{border-color:var(--accent);color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{text-align:left;padding:6px 12px 6px 0;border-bottom:1px solid var(--line)}
+</style>
+</head>
+<body><main>
+<header><h1>Обяви за работа</h1><form method="post" action="/run"><button {{ 'disabled' if running }}>{{ 'Работи в момента' if running else 'Събери сега' }}</button></form></header>
+<nav>{% for key, label in tabs.items() %}<a href="/?show={{ key }}" {{ 'aria-current=page' if show == key }}>{{ label }}</a>{% endfor %}</nav>
+{% if show == 'today' %}{% if day %}<p class="note">Нови от събирането на {{ day[8:10] }}.{{ day[5:7] }}, до 10 от всяка платформа.</p>{% endif %}
+<p class="note">{% if queue %}{{ queue }} обяви чакат модела.{% if problem %} Ollama: {{ problem }}. Засега оценките са само по правилата.{% endif %}{% elif day %}Моделът е прочел всичко за днес.{% endif %}</p>{% endif %}
+{% if not marked and groups|length > 1 %}<p class="jump">{% for name, jobs in groups %}<a href="#p{{ loop.index }}">{{ name }} ({{ jobs|length }})</a>{% endfor %}</p>{% endif %}
+
+{% for name, jobs in groups %}<section id="p{{ loop.index }}"><h2>{{ name }}</h2>
+{% for j in jobs %}
+<article>
+  <div class="score" title="Оценка от 100">{{ j.score if j.description and j.score is not none else '–' }}</div>
+  <div>
+    <a href="{{ j.url }}" target="_blank" rel="noopener">{{ j.title }}</a>
+    {% if j.description %}<p class="meta">{{ j.company }} · {{ pay_label(j) }}{% if marked %} · {{ j.source }}{% endif %}{% if j.posted %} · {{ j.posted[8:10] }}.{{ j.posted[5:7] }}{% endif %}</p>
+    {% if j.facts %}<p class="meta">{{ j.facts.summary }}</p>{% endif %}
+    {% if j.eligible == 'maybe' %}<p class="warn">Провери: {{ j.reason }}</p>{% endif %}
+    <p class="skills">{% if j.parts.match %}<b>Имаш:</b> {{ j.parts.match|join(', ') }}. {% endif %}{% if j.parts.learning %}<b>Учиш:</b> {{ j.parts.learning|join(', ') }}. {% endif %}{% if j.parts.missing %}<b>Липсва:</b> {{ j.parts.missing|join(', ') }}.{% endif %}</p>
+    {% else %}<p class="meta">От имейл известие, без пълен текст и оценка.</p>{% endif %}
+    <form method="post" action="/job/{{ j.id }}"><input type="hidden" name="back" value="{{ show }}">
+    {% if marked %}<button name="status" value="new">Върни в списъка</button>
+    {% else %}<button class="main" name="status" value="applied">Кандидатствах</button><button name="status" value="rejected">Не ме интересува</button>{% endif %}</form>
+  </div>
+</article>
+{% endfor %}</section>
+{% else %}<p>{{ 'Още няма обяви за днес. „Събери сега“ пуска събирането веднага, отнема няколко минути.' if show == 'today' else 'Тук още няма нищо.' }}</p>{% endfor %}
+
+{% if show == 'today' and health %}<h2>Платформи</h2><div class="scroll"><table><tr><th>Платформа</th><th>Намерени</th><th>Нови</th><th>Проблем</th></tr>
+{% for s in health %}<tr><td>{{ s.name }}</td><td>{{ s.found }}</td><td>{{ s.added }}</td><td>{{ s.error or '' }}</td></tr>{% endfor %}</table></div>
+<h2>Защо отпадат обяви</h2><ul class="note">{% for s in skipped[:8] %}<li>{{ 'не наемат от България' if s.skip.startswith(('огранич', 'само')) else s.skip }}: {{ s.n }}</li>{% endfor %}</ul>{% endif %}
+</main></body></html>

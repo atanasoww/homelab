@@ -1,0 +1,117 @@
+# Всичко, което ще искаш да променяш, е тук. След промяна: docker compose restart
+
+schedule:
+  timezone: Europe/Sofia
+  collect_at: "07:30"        # кога събира обявите
+  digest_from: "08:30"       # най-рано кога праща топ 10
+  digest_deadline: "12:00"   # ако Lenovo-то спи, праща по това време и без оценка от модела
+
+profile:
+  exclude_companies: [lirex, syensqo]
+  years_experience: 8
+  # strong = доказан опит (1 точка), learning = учиш го (0.5), gap = липсва (0)
+  skills:
+    strong:
+      VMware vSphere: [vmware, vsphere, esxi, vcenter]
+      Horizon VDI: [horizon, omnissa, vdi, virtual desktop, euc, end user computing, app volumes, fslogix]
+      Windows Server: [windows server, windows servers]
+      Active Directory: [active directory, group policy, gpo]
+      Entra ID: [entra, azure ad, azure active directory]
+      PowerShell: [powershell]
+      Virtualization: [virtualization, virtualisation, hyper-v]
+      Backup and DR: [veeam, disaster recovery, backup]
+      Monitoring: [zabbix, grafana, monitoring]
+      DNS and DHCP: [dns, dhcp]
+      Patching: [patching, patch management, vulnerability remediation]
+    learning:
+      Azure: [azure]
+      Terraform: [terraform, infrastructure as code, iac]
+      Ansible: [ansible, awx]
+      Docker: [docker, containers, containerization]
+      GitHub Actions: [github actions]
+      Git: [git, github, gitlab]
+      CI/CD: [ci/cd, ci cd, continuous integration, continuous delivery]
+      Linux: [linux, debian, ubuntu, rhel, red hat]
+      Networking: [networking, tcp/ip, vpn, firewall, firewalls, vlan]
+      Prometheus: [prometheus]
+      Microsoft 365 and Intune: [microsoft 365, m365, office 365, intune]
+      SQL: [sql, sql server]
+    gap:
+      Kubernetes: [kubernetes, k8s, helm, eks, aks, gke, openshift]
+      AWS: [aws, amazon web services]
+      GCP: [gcp, google cloud]
+      Python: [python]
+      Go: [golang]
+      Bash: [bash]
+      GitOps: [argocd, argo cd, flux, gitops]
+      Observability stack: [datadog, new relic, opentelemetry, splunk, elk]
+      Citrix: [citrix]
+      Java: [java, kotlin]
+
+# Доколко ролята те води натам, накъдето искаш. Първото съвпадение в заглавието печели.
+direction:
+  - [1.0, 'devop.?s|dev ops|platform engineer|site reliability|\bsre\b']
+  - [1.0, 'cloud|azure|infrastructure']
+  - [0.8, 'virtuali[sz]ation|vmware|vdi|virtual desktop|omnissa|horizon|\beuc\b|end.user computing|automation']
+  - [0.6, 'system|sysadmin|windows|workplace|intune|microsoft 365|m365']
+
+titles:
+  include: 'devop.?s|dev ops|platform engineer|site reliability|\bsre\b|cloud|azure|infrastructure|virtuali[sz]ation|vmware|\bvdi\b|virtual desktop|omnissa|\beuc\b|end.user computing|automation engineer|systems? (admin|engineer)|sysadmin|windows (admin|engineer|server)|workplace engineer|intune|microsoft 365|m365'
+  exclude: 'data (engineer|scien|analyst|platform)|machine learning|\bml\b|software|developer|front.?end|back.?end|full.?stack|sales|account (exec|manager)|marketing|recruit|\bintern(ship)?\b|junior|trainee|director|head of|\bvp\b|vice president|engineering manager|product manager|\bqa\b|test automation|database|\bdba\b|technician|instructor|partner'
+
+pay:
+  min_eur_month: 3000        # не изхвърля обяви, а дава предимство
+
+limits:
+  first_run_days: 3          # първото събиране от всяка платформа: обяви от последните 3 дни
+  daily_days: 1              # после само новите; ако агентът е пропуснал дни, ги наваксва
+  per_platform: 10           # топ 10 за всяка платформа
+  read_per_platform: 15      # колко от най-добрите на платформа чете моделът
+  llm_per_day: 150           # общ дневен таван за модела
+  max_age_days: 14           # след толкова дни обявата изчезва и от „По-стари“
+
+# Ред на показване. Платформа, която я няма тук, излиза най-долу.
+platform_order: [dev.bg, jobs.bg, LinkedIn, Himalayas, We Work Remotely, Remote OK, Jobicy, Working Nomads, Indeed, Arbeitnow]
+
+llm:
+  model: qwen3:4b            # пробвай и qwen3.5:4b
+  summary_language: English  # малките модели пишат слаб български
+  max_chars: 9000
+
+sources:
+  himalayas:
+    enabled: true
+    queries: [devops engineer, site reliability engineer, platform engineer, cloud infrastructure engineer, azure engineer, systems administrator, vmware engineer, vdi engineer]
+    pages: 2
+  weworkremotely:
+    enabled: true
+    feeds:
+      - https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss
+  remoteok:
+    enabled: true
+    tags: [devops, sys admin, cloud, azure]
+  jobicy:
+    enabled: true
+    geo: [europe, emea, anywhere, usa]
+    tag: 'devops,sre,"site reliability",infrastructure,azure,vmware,"systems administrator"'
+  workingnomads:
+    enabled: true
+  arbeitnow:                 # Европа, основно Германия
+    enabled: true
+    pages: 5
+  indeed:                    # библиотеката няма Bulgaria в списъка си
+    enabled: true
+    countries: [germany, netherlands, poland, romania, ireland, uk, usa]
+    queries: [devops engineer, azure infrastructure engineer, vmware engineer]
+    results: 25
+  devbg:                     # чете се с истински браузър, затова е бавен
+    enabled: true
+    lists:
+      - https://dev.bg/company/jobs/devops/remote/
+      - https://dev.bg/company/jobs/operations/remote/
+    pages: 4
+    max_details: 60
+  email:                     # LinkedIn и jobs.bg чрез техните имейл известия
+    enabled: false
+    senders: [linkedin.com, jobs.bg]
+    days: 3

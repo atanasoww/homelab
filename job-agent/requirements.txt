@@ -1,0 +1,11 @@
+beautifulsoup4==4.15.0
+fastapi==0.170.5
+feedparser==6.0.14
+httpx==0.29.0
+Jinja2==3.1.6
+playwright==1.66.1
+python-jobspy==1.5.1
+python-multipart==0.0.37
+PyYAML==6.0.5
+tzdata
+uvicorn==0.58.0
